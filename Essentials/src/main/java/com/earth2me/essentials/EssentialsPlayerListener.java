@@ -36,6 +36,7 @@ import org.bukkit.BanList;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.FormattedCommandAlias;
@@ -46,6 +47,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
@@ -71,6 +73,8 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.Plugin;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
@@ -187,6 +191,38 @@ public class EssentialsPlayerListener implements Listener {
         if (ess.getSettings().isTeleportInvulnerability()) {
             user.enableInvulnerabilityAfterTeleport();
         }
+
+        // Restore persistent fly immediately upon respawning
+        NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+        if (user.getBase().getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
+            if (user.isAuthorized("essentials.fly")) {
+                ess.scheduleSyncDelayedTask(() -> {
+                    if (user.getBase().isOnline()) {
+                        user.getBase().setAllowFlight(true);
+                        user.getBase().setFlying(true);
+                    }
+                }, 1);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    public void onPlayerResurrect(final EntityResurrectEvent event) {
+        if (event.getEntity() instanceof Player) {
+            final Player player = (Player) event.getEntity();
+            final User user = ess.getUser(player);
+            NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+
+            // If a player pops a totem, forcefully retain their flight state
+            if (player.getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
+                if (user.isAuthorized("essentials.fly")) {
+                    ess.scheduleSyncDelayedTask(() -> {
+                        player.setAllowFlight(true);
+                        player.setFlying(true);
+                    }, 1);
+                }
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -300,12 +336,12 @@ public class EssentialsPlayerListener implements Listener {
         } else if (ess.getSettings().isCustomQuitMessage() && event.getQuitMessage() != null) {
             final Player player = event.getPlayer();
             final String msg = ess.getSettings().getCustomQuitMessage()
-                .replace("{PLAYER}", player.getDisplayName())
-                .replace("{USERNAME}", player.getName())
-                .replace("{ONLINE}", NumberFormat.getInstance().format(ess.getOnlinePlayers().size() - 1)) // Subtract 1 as the leaving player is still online during this time
-                .replace("{UPTIME}", DateUtil.formatDateDiff(ManagementFactory.getRuntimeMXBean().getStartTime()))
-                .replace("{PREFIX}", FormatUtil.replaceFormat(ess.getPermissionsHandler().getPrefix(player)))
-                .replace("{SUFFIX}", FormatUtil.replaceFormat(ess.getPermissionsHandler().getSuffix(player)));
+                    .replace("{PLAYER}", player.getDisplayName())
+                    .replace("{USERNAME}", player.getName())
+                    .replace("{ONLINE}", NumberFormat.getInstance().format(ess.getOnlinePlayers().size() - 1)) // Subtract 1 as the leaving player is still online during this time
+                    .replace("{UPTIME}", DateUtil.formatDateDiff(ManagementFactory.getRuntimeMXBean().getStartTime()))
+                    .replace("{PREFIX}", FormatUtil.replaceFormat(ess.getPermissionsHandler().getPrefix(player)))
+                    .replace("{SUFFIX}", FormatUtil.replaceFormat(ess.getPermissionsHandler().getSuffix(player)));
 
             event.setQuitMessage(msg.isEmpty() ? null : msg);
         }
@@ -496,14 +532,6 @@ public class EssentialsPlayerListener implements Listener {
             }
         }
 
-        if (user.isAuthorized("essentials.updatecheck")) {
-            ess.runTaskAsynchronously(() -> {
-                for (final Component component : ess.getUpdateChecker().getVersionMessages(false, false, user.getSource())) {
-                    user.sendComponent(component);
-                }
-            });
-        }
-
         if (user.isAuthorized("essentials.fly.safelogin")) {
             user.getBase().setFallDistance(0);
             if (LocationUtil.shouldFly(ess, user.getLocation())) {
@@ -512,6 +540,23 @@ public class EssentialsPlayerListener implements Listener {
                 if (ess.getSettings().isSendFlyEnableOnJoin()) {
                     user.sendTl("flyMode", CommonPlaceholders.enableDisable(user.getSource(), true), user.getDisplayName());
                 }
+            }
+        }
+
+        // Restore fly state seamlessly from the persistent container
+        NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+        if (user.getBase().getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
+            if (user.isAuthorized("essentials.fly")) {
+                user.getBase().setFallDistance(0);
+                user.getBase().setAllowFlight(true);
+
+                // If they logged off flying mid-air (or we just want them hovering when they log in)
+                if (LocationUtil.shouldFly(ess, user.getLocation())) {
+                    user.getBase().setFlying(true);
+                }
+            } else {
+                // Remove the tag if their rank expired (e.g., lost Eucalyptus)
+                user.getBase().getPersistentDataContainer().remove(flyKey);
             }
         }
 
@@ -597,8 +642,6 @@ public class EssentialsPlayerListener implements Listener {
         });
     }
 
-    // Makes the compass item ingame always point to the first essentials home.  #EasterEgg
-    // EssentialsX: This can now optionally require a permission to enable, if set in the config.
     private void updateCompass(final User user) {
         if (ess.getSettings().isCompassTowardsHomePerm() && !user.isAuthorized("essentials.home.compass")) return;
 
@@ -721,15 +764,10 @@ public class EssentialsPlayerListener implements Listener {
             user.enableInvulnerabilityAfterTeleport();
         }
 
-        // Mitigation for https://github.com/EssentialsX/Essentials/issues/4325
         final TickCountProvider tickCountProvider = ess.provider(TickCountProvider.class);
         if (tickCountProvider != null && ess.getSettings().isWorldChangePreserveFlying() && VersionUtil.getServerBukkitVersion().isHigherThanOrEqualTo(VersionUtil.v1_17_R01)) {
             if (user.isAuthorized("essentials.fly")) {
-                //noinspection DataFlowIssue - not real
                 if (event.getFrom().getWorld() != event.getTo().getWorld() && player.getAllowFlight()) {
-                    // If the player is not flying but has the ability to fly, we set the sign of the tick count to -1
-                    // Later on in the PlayerChangedWorldEvent, we will set the player's flying state to true if the tick count is positive.
-                    // If the tick count is negative, we simply just set the player's flight ability to true.
                     final int tick = player.isFlying() ? tickCountProvider.getTickCount() : -tickCountProvider.getTickCount();
                     user.setFlightTick(tick);
                 }
@@ -760,10 +798,8 @@ public class EssentialsPlayerListener implements Listener {
     public void onPlayerCommandPreprocess(final PlayerCommandPreprocessEvent event) {
         final String cmd = event.getMessage().split(" ")[0].replace("/", "").toLowerCase(Locale.ENGLISH);
         final int argStartIndex = event.getMessage().indexOf(" ");
-        final String args = argStartIndex == -1 ? "" // No arguments present
-                : event.getMessage().substring(argStartIndex); // arguments start at argStartIndex; substring from there.
+        final String args = argStartIndex == -1 ? "" : event.getMessage().substring(argStartIndex);
 
-        // If the plugin command does not exist, check if it is an alias from commands.yml
         if (ess.getServer().getPluginCommand(cmd) == null) {
             final Command knownCommand = ess.provider(KnownCommandsProvider.class).getKnownCommands().get(cmd);
             if (knownCommand instanceof FormattedCommandAlias) {
@@ -775,7 +811,6 @@ public class EssentialsPlayerListener implements Listener {
             }
         }
 
-        // Handle the command given from the event.
         handlePlayerCommandPreprocess(event, cmd + args);
     }
 
@@ -786,7 +821,7 @@ public class EssentialsPlayerListener implements Listener {
 
         if (ess.getSettings().getSocialSpyCommands().contains(cmd) || ess.getSettings().getSocialSpyCommands().contains("*")) {
             if (pluginCommand == null
-                || (!pluginCommand.getName().equals("msg") && !pluginCommand.getName().equals("r"))) { // /msg and /r are handled in SimpleMessageRecipient
+                    || (!pluginCommand.getName().equals("msg") && !pluginCommand.getName().equals("r"))) {
                 final User user = ess.getUser(player);
                 if (!user.isAuthorized("essentials.chat.spy.exempt")) {
                     final String playerName = ess.getSettings().isSocialSpyDisplayNames() ? player.getDisplayName() : player.getName();
@@ -823,15 +858,13 @@ public class EssentialsPlayerListener implements Listener {
             return;
         }
 
-        boolean broadcast = true; // whether to broadcast the updated activity
-        boolean update = true; // Only modified when the command is afk
+        boolean broadcast = true;
+        boolean update = true;
 
         if (pluginCommand != null) {
-            // Switch case for commands that shouldn't broadcast afk activity.
             switch (pluginCommand.getName()) {
                 case "afk":
                     update = false;
-                    // fall through
                 case "vanish":
                     broadcast = false;
                     break;
@@ -843,24 +876,18 @@ public class EssentialsPlayerListener implements Listener {
         }
 
         if (ess.getSettings().isCommandCooldownsEnabled()
-            && !user.isAuthorized("essentials.commandcooldowns.bypass")
-            && (pluginCommand == null || !user.isAuthorized("essentials.commandcooldowns.bypass." + pluginCommand.getName()))) {
+                && !user.isAuthorized("essentials.commandcooldowns.bypass")
+                && (pluginCommand == null || !user.isAuthorized("essentials.commandcooldowns.bypass." + pluginCommand.getName()))) {
             final int argStartIndex = effectiveCommand.indexOf(" ");
-            final String args = argStartIndex == -1 ? "" // No arguments present
-                : " " + effectiveCommand.substring(argStartIndex); // arguments start at argStartIndex; substring from there.
+            final String args = argStartIndex == -1 ? "" : " " + effectiveCommand.substring(argStartIndex);
             final String fullCommand = pluginCommand == null ? effectiveCommand : pluginCommand.getName() + args;
 
-            // Used to determine whether a user already has an existing cooldown
-            // If so, no need to check for (and write) new ones.
             boolean cooldownFound = false;
 
             for (final Entry<Pattern, Long> entry : user.getCommandCooldowns().entrySet()) {
-                // Remove any expired cooldowns
                 if (entry.getValue() <= System.currentTimeMillis()) {
                     user.clearCommandCooldown(entry.getKey());
-                    // Don't break in case there are other command cooldowns left to clear.
                 } else if (entry.getKey().matcher(fullCommand).matches()) {
-                    // User's current cooldown hasn't expired, inform and terminate cooldown code.
                     final String commandCooldownTime = DateUtil.formatDateDiff(entry.getValue());
                     user.sendTl("commandCooldown", commandCooldownTime);
                     cooldownFound = true;
@@ -885,13 +912,23 @@ public class EssentialsPlayerListener implements Listener {
     @EventHandler(priority = EventPriority.NORMAL)
     public void onPlayerChangedWorldFlyReset(final PlayerChangedWorldEvent event) {
         final User user = ess.getUser(event.getPlayer());
+        NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
 
         if (ess.getSettings().isWorldChangeFlyResetEnabled()) {
             if (user.getBase().getGameMode() != GameMode.CREATIVE
-                && user.getBase().getGameMode() != GameMode.SPECTATOR
-                && !user.isAuthorized("essentials.fly")) {
+                    && user.getBase().getGameMode() != GameMode.SPECTATOR
+                    && !user.isAuthorized("essentials.fly")) {
                 user.getBase().setFallDistance(0f);
                 user.getBase().setAllowFlight(false);
+            }
+        }
+
+        // Force restore if they have the persistent toggle on
+        if (user.getBase().getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
+            if (user.isAuthorized("essentials.fly")) {
+                ess.scheduleSyncDelayedTask(() -> {
+                    user.getBase().setAllowFlight(true);
+                }, 1L);
             }
         }
 
@@ -930,8 +967,6 @@ public class EssentialsPlayerListener implements Listener {
         user.setDisplayNick();
         updateCompass(user);
         if (ess.getSettings().getNoGodWorlds().contains(newWorld) && user.isGodModeEnabledRaw()) {
-            // Player god mode is never disabled in order to retain it when changing worlds once more.
-            // With that said, players will still take damage as per the result of User#isGodModeEnabled()
             user.sendTl("noGodWorldWarning");
         }
 
@@ -956,7 +991,6 @@ public class EssentialsPlayerListener implements Listener {
                     final User player = ess.getUser(event.getPlayer());
                     if (player.isAuthorized("essentials.sethome.bed") && player.getWorld().getEnvironment().equals(World.Environment.NORMAL)) {
                         player.getBase().setBedSpawnLocation(event.getClickedBlock().getLocation());
-                        // In 1.15 and above, vanilla sends its own bed spawn message.
                         if (VersionUtil.getServerBukkitVersion().isLowerThan(VersionUtil.v1_15_R01)) {
                             player.sendTl("bedSet", player.getLocation().getWorld().getName(), player.getLocation().getBlockX(), player.getLocation().getBlockY(), player.getLocation().getBlockZ());
                         }
@@ -971,7 +1005,6 @@ public class EssentialsPlayerListener implements Listener {
                         break;
                     }
                 }
-                // fall through
             case LEFT_CLICK_BLOCK:
                 if (event.getItem() != null && event.getItem().getType() != Material.AIR) {
                     final User user = ess.getUser(event.getPlayer());
@@ -992,7 +1025,6 @@ public class EssentialsPlayerListener implements Listener {
         }
     }
 
-    // This method allows the /jump lock feature to work, allows teleporting while flying #EasterEgg
     private void useFlyClickJump(final User user) {
         try {
             final Location otarget = LocationUtil.getTarget(user.getBase());
@@ -1024,7 +1056,6 @@ public class EssentialsPlayerListener implements Listener {
             return false;
         }
         boolean used = false;
-        // We need to loop through each command and execute
         for (final String command : commandList) {
             if (command.contains("{player}")) {
             } else if (command.startsWith("c:")) {
@@ -1090,10 +1121,10 @@ public class EssentialsPlayerListener implements Listener {
             }
         } else if (clickedInventory != null && clickedInventory.getType() == InventoryType.PLAYER) {
             if (ess.getSettings().isDirectHatAllowed() && event.getClick() == ClickType.LEFT && event.getSlot() == 39
-                && event.getCursor().getType() != Material.AIR && event.getCursor().getType().getMaxDurability() == 0
-                && !MaterialUtil.isSkull(event.getCursor().getType())
-                && user.isAuthorized("essentials.hat") && !user.isAuthorized("essentials.hat.prevent-type." + event.getCursor().getType().name().toLowerCase())
-                && !isPreventBindingHat(user, (PlayerInventory) clickedInventory)) {
+                    && event.getCursor().getType() != Material.AIR && event.getCursor().getType().getMaxDurability() == 0
+                    && !MaterialUtil.isSkull(event.getCursor().getType())
+                    && user.isAuthorized("essentials.hat") && !user.isAuthorized("essentials.hat.prevent-type." + event.getCursor().getType().name().toLowerCase())
+                    && !isPreventBindingHat(user, (PlayerInventory) clickedInventory)) {
                 event.setCancelled(true);
                 final PlayerInventory inv = (PlayerInventory) clickedInventory;
                 final ItemStack head = inv.getHelmet();
@@ -1189,7 +1220,6 @@ public class EssentialsPlayerListener implements Listener {
 
         final Player player = event.getPlayer();
         if (player.isFlying() && player.getAllowFlight() && user.isAuthorized("essentials.fly")) {
-            // The gamemode change happens after the event, so we need to delay the flight enable
             ess.scheduleSyncDelayedTask(() -> {
                 player.setAllowFlight(true);
                 player.setFlying(true);
@@ -1261,12 +1291,6 @@ public class EssentialsPlayerListener implements Listener {
             };
         }
 
-        /**
-         * Returns true if all of the following are true:
-         * - The command is a plugin command
-         * - The plugin command is from an official EssentialsX plugin or addon
-         * - There is no known alternative OR the alternative is overridden by Essentials
-         */
         private boolean isEssentialsCommand(final String label) {
             final PluginCommand command = ess.getServer().getPluginCommand(label);
 

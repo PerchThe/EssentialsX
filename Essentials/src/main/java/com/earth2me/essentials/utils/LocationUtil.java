@@ -24,12 +24,12 @@ public final class LocationUtil {
     public static final Vector3D[] VOLUME;
     // Water types used for TRANSPARENT_MATERIALS and is-water-safe config option
     private static final Set<Material> WATER_TYPES = EnumUtil.getAllMatching(Material.class,
-        "FLOWING_WATER", "WATER");
+            "FLOWING_WATER", "WATER");
     // Types checked by isBlockDamaging
     private static final Set<Material> DAMAGING_TYPES = EnumUtil.getAllMatching(Material.class,
-        "CACTUS", "CAMPFIRE", "FIRE", "MAGMA_BLOCK", "SOUL_CAMPFIRE", "SOUL_FIRE", "SWEET_BERRY_BUSH", "WITHER_ROSE");
+            "CACTUS", "CAMPFIRE", "FIRE", "MAGMA_BLOCK", "SOUL_CAMPFIRE", "SOUL_FIRE", "SWEET_BERRY_BUSH", "WITHER_ROSE");
     private static final Set<Material> LAVA_TYPES = EnumUtil.getAllMatching(Material.class,
-        "FLOWING_LAVA", "LAVA", "STATIONARY_LAVA");
+            "FLOWING_LAVA", "LAVA", "STATIONARY_LAVA");
     private static final Material PORTAL = EnumUtil.getMaterial("NETHER_PORTAL", "PORTAL");
     private static final Material LIGHT = EnumUtil.getMaterial("LIGHT");
 
@@ -45,13 +45,17 @@ public final class LocationUtil {
         // If the server is running in a test environment, the isTransparent() method will blow up since
         // it requires the registry to be initialized. This is a workaround to prevent that from happening.
         if (!Essentials.TESTING) {
-            // Materials from Material.isTransparent()
+            // Include materials that are either marked as transparent OR have no physical collision box
+            // This natively covers pink petals, wild flowers, tall grass, leaf litter, etc.
             for (final Material mat : Material.values()) {
-                if (mat.isTransparent()) {
+                if (mat.isTransparent() || !mat.isSolid()) {
                     HOLLOW_MATERIALS.add(mat);
                 }
             }
         }
+
+        // Force water types to be considered safe in this fork
+        HOLLOW_MATERIALS.addAll(WATER_TYPES);
 
         TRANSPARENT_MATERIALS.addAll(HOLLOW_MATERIALS);
         TRANSPARENT_MATERIALS.addAll(WATER_TYPES);
@@ -62,6 +66,13 @@ public final class LocationUtil {
         // Path and farmland are transparent, but solid
         HOLLOW_MATERIALS.remove(PATH);
         HOLLOW_MATERIALS.remove(FARMLAND);
+
+        // Remove dangerous/damaging non-solid blocks from hollow materials to prevent false-safeties
+        HOLLOW_MATERIALS.removeAll(DAMAGING_TYPES);
+        HOLLOW_MATERIALS.removeAll(LAVA_TYPES);
+        if (PORTAL != null) {
+            HOLLOW_MATERIALS.remove(PORTAL);
+        }
 
         // Light blocks can be passed through and are not considered transparent for some reason
         if (LIGHT != null) {
@@ -86,11 +97,8 @@ public final class LocationUtil {
     }
 
     public static void setIsWaterSafe(final boolean isWaterSafe) {
-        if (isWaterSafe) {
-            HOLLOW_MATERIALS.addAll(WATER_TYPES);
-        } else {
-            HOLLOW_MATERIALS.removeAll(WATER_TYPES);
-        }
+        // Override to always treat water as safe in our fork
+        HOLLOW_MATERIALS.addAll(WATER_TYPES);
     }
 
     public static ItemStack convertBlockToItem(final Block block) {
@@ -150,16 +158,23 @@ public final class LocationUtil {
     }
 
     public static boolean isBlockUnsafeForUser(IEssentials ess, final IUser user, final World world, final int x, final int y, final int z) {
-        if (user.getBase().isOnline() && world.equals(user.getBase().getWorld()) && (user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled()) && user.getBase().getAllowFlight()) {
+        boolean validUser = user.getBase().isOnline() && world.equals(user.getBase().getWorld());
+        boolean isInvulnerable = validUser && (user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled());
+        boolean canFly = validUser && user.getBase().getAllowFlight();
+
+        if (isInvulnerable && canFly) {
             return false;
         }
 
         if (isBlockDamaging(world, x, y, z)) {
             return true;
         }
+
+        // If they can fly, hovering over air is entirely safe
         if (isBlockAboveAir(ess, world, x, y, z)) {
-            return true;
+            return !canFly;
         }
+
         return isBlockOutsideWorldBorder(world, x, z);
     }
 
@@ -201,17 +216,29 @@ public final class LocationUtil {
     }
 
     public static Location getSafeDestination(final IEssentials ess, final IUser user, final Location loc) throws Exception {
-        if (user.getBase().isOnline() && (ess == null || !ess.getSettings().isAlwaysTeleportSafety()) && (user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled())) {
-            if (shouldFly(ess, loc) && user.getBase().getAllowFlight()) {
-                user.getBase().setFlying(true);
-            }
-            // ess can be null if old deprecated method is calling it.
-            if (ess == null || ess.getSettings().isTeleportToCenterLocation()) {
-                return getRoundedDestination(loc);
-            } else {
-                return loc;
+        if (!user.getBase().isOnline()) {
+            return getSafeDestination(ess, loc);
+        }
+
+        boolean isInvulnerable = user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled();
+        boolean canFly = user.getBase().getAllowFlight();
+        boolean bypassSafety = ess == null || !ess.getSettings().isAlwaysTeleportSafety();
+
+        if (bypassSafety) {
+            // Verify if user can bypass placement: invulnerable, OR they can fly and the block won't hurt/suffocate them
+            if (isInvulnerable || (canFly && !isBlockDamaging(loc.getWorld(), loc.getBlockX(), (int) Math.round(loc.getY()), loc.getBlockZ()))) {
+                if (canFly && shouldFly(ess, loc)) {
+                    user.getBase().setFlying(true);
+                }
+
+                if (ess == null || ess.getSettings().isTeleportToCenterLocation()) {
+                    return getRoundedDestination(loc);
+                } else {
+                    return loc;
+                }
             }
         }
+
         return getSafeDestination(ess, loc);
     }
 

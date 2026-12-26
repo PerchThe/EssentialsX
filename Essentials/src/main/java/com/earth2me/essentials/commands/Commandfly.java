@@ -4,7 +4,10 @@ import com.earth2me.essentials.CommandSource;
 import com.earth2me.essentials.User;
 import com.earth2me.essentials.utils.CommonPlaceholders;
 import net.ess3.api.events.FlyStatusChangeEvent;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.Plugin;
 
 public class Commandfly extends EssentialsToggleCommand {
     public Commandfly() {
@@ -34,8 +37,13 @@ public class Commandfly extends EssentialsToggleCommand {
             user.getBase().setFallDistance(0f);
             user.getBase().setAllowFlight(enabled);
 
-            if (!user.getBase().getAllowFlight()) {
+            // Use PersistentDataContainer to save the fly state permanently
+            NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+            if (enabled) {
+                user.getBase().getPersistentDataContainer().set(flyKey, PersistentDataType.BYTE, (byte) 1);
+            } else {
                 user.getBase().setFlying(false);
+                user.getBase().getPersistentDataContainer().remove(flyKey);
             }
 
             user.sendTl("flyMode", CommonPlaceholders.enableDisable(user.getSource(), enabled), user.getDisplayName());
