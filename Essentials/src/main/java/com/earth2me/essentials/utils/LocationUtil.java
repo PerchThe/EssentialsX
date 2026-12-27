@@ -222,7 +222,20 @@ public final class LocationUtil {
 
         boolean isInvulnerable = user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled();
         boolean canFly = user.getBase().getAllowFlight();
+        boolean isFlying = user.getBase().isFlying();
         boolean bypassSafety = ess == null || !ess.getSettings().isAlwaysTeleportSafety();
+
+        if (isFlying && loc.getWorld() != null) {
+            final int minY = ess == null ? loc.getWorld().getMinHeight() : ess.provider(WorldInfoProvider.class).getMinHeight(loc.getWorld());
+            if (loc.getY() > minY + 1 && !isBlockDamaging(loc.getWorld(), loc.getBlockX(), (int) Math.round(loc.getY()), loc.getBlockZ())) {
+                user.getBase().setFlying(true);
+                if (ess == null || ess.getSettings().isTeleportToCenterLocation()) {
+                    return getRoundedDestination(loc);
+                } else {
+                    return loc;
+                }
+            }
+        }
 
         if (bypassSafety) {
             // Verify if user can bypass placement: invulnerable, OR they can fly and the block won't hurt/suffocate them

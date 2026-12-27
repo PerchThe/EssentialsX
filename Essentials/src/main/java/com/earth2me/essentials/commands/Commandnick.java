@@ -7,10 +7,13 @@ import net.ess3.api.TranslatableException;
 import net.ess3.api.events.NickChangeEvent;
 import org.bukkit.Server;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 public class Commandnick extends EssentialsLoopCommand {
     public Commandnick() {
@@ -19,15 +22,20 @@ public class Commandnick extends EssentialsLoopCommand {
 
     @Override
     public void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
-        if (args.length < 1) {
-            throw new NotEnoughArgumentsException();
-        }
+        try {
+            if (args.length < 1) {
+                throw new NotEnoughArgumentsException();
+            }
 
-        if (args.length > 1 && user.isAuthorized("essentials.nick.others")) {
-            loopOfflinePlayers(server, user.getSource(), false, true, args[0], formatNickname(user, args[1]).split(" "));
-            user.sendTl("nickChanged");
-        } else {
-            updatePlayer(server, user.getSource(), user, formatNickname(user, args[0]).split(" "));
+            if (args.length > 1 && user.isAuthorized("essentials.nick.others")) {
+                loopOfflinePlayers(server, user.getSource(), false, true, args[0], formatNickname(user, args[1]).split(" "));
+                user.sendTl("nickChanged");
+            } else {
+                updatePlayer(server, user.getSource(), user, formatNickname(user, args[0]).split(" "));
+            }
+        } catch (final Exception ex) {
+            clearNickCooldown(user);
+            throw ex;
         }
     }
 
@@ -44,20 +52,35 @@ public class Commandnick extends EssentialsLoopCommand {
     protected void updatePlayer(final Server server, final CommandSource sender, final User target, final String[] args) throws NotEnoughArgumentsException {
         final String nick = args[0];
         if ("off".equalsIgnoreCase(nick) || "clear".equalsIgnoreCase(nick) || "remove".equalsIgnoreCase(nick)) {
-            setNickname(server, sender, target, null);
-            target.sendTl("nickNoMore");
-        } else if (target.getName().equalsIgnoreCase(nick)) {
-            setNickname(server, sender, target, nick);
-            final String strippedDisplay = FormatUtil.stripFormat(target.getDisplayName());
-            if (strippedDisplay != null && !strippedDisplay.equalsIgnoreCase(target.getName())) {
-                target.sendTl("nickNoMore");
+            if (target.getNickname() == null) {
+                clearNickCooldown(sender.getUser());
+                sender.sendMessage(org.bukkit.ChatColor.GRAY + "You don't have a nickname set.");
+                return;
             }
-            target.sendTl("nickSet", ess.getSettings().changeDisplayName() ? target.getDisplayName() : nick);
+            if (setNickname(server, sender, target, null)) {
+                target.sendTl("nickNoMore");
+            } else {
+                clearNickCooldown(sender.getUser());
+            }
+        } else if (target.getName().equalsIgnoreCase(nick)) {
+            if (setNickname(server, sender, target, nick)) {
+                final String strippedDisplay = FormatUtil.stripFormat(target.getDisplayName());
+                if (strippedDisplay != null && !strippedDisplay.equalsIgnoreCase(target.getName())) {
+                    target.sendTl("nickNoMore");
+                }
+                target.sendTl("nickSet", ess.getSettings().changeDisplayName() ? target.getDisplayName() : nick);
+            } else {
+                clearNickCooldown(sender.getUser());
+            }
         } else if (nickInUse(target, nick)) {
+            clearNickCooldown(sender.getUser());
             throw new NotEnoughArgumentsException(sender.tl("nickInUse"));
         } else {
-            setNickname(server, sender, target, nick);
-            target.sendTl("nickSet", ess.getSettings().changeDisplayName() ? target.getDisplayName() : nick);
+            if (setNickname(server, sender, target, nick)) {
+                target.sendTl("nickSet", ess.getSettings().changeDisplayName() ? target.getDisplayName() : nick);
+            } else {
+                clearNickCooldown(sender.getUser());
+            }
         }
     }
 
@@ -109,19 +132,48 @@ public class Commandnick extends EssentialsLoopCommand {
         return fetchedUser != null && fetchedUser != target;
     }
 
-    private void setNickname(final Server server, final CommandSource sender, final User target, final String nickname) {
+    private boolean setNickname(final Server server, final CommandSource sender, final User target, final String nickname) {
+        final String previous = target.getNickname();
+        if (Objects.equals(previous, nickname)) {
+            return false;
+        }
         final NickChangeEvent nickEvent = new NickChangeEvent(sender.getUser(), target, nickname);
         server.getPluginManager().callEvent(nickEvent);
         if (!nickEvent.isCancelled()) {
             target.setNickname(nickname);
             target.setDisplayNick();
+            return true;
+        }
+        return false;
+    }
+
+    private void clearNickCooldown(final com.earth2me.essentials.IUser user) {
+        if (!(user instanceof User)) {
+            return;
+        }
+        final User u = (User) user;
+        for (final Pattern pattern : new ArrayList<>(u.getCommandCooldowns().keySet())) {
+            if (pattern.matcher("nick").matches() || pattern.matcher("nick test").matches()) {
+                u.clearCommandCooldown(pattern);
+            }
         }
     }
 
     @Override
     protected List<String> getTabCompleteOptions(final Server server, final CommandSource sender, final String commandLabel, final String[] args) {
-        if (args.length == 1 && sender.isAuthorized("essentials.nick.others")) {
-            return getPlayers(server, sender);
+        if (args.length == 1) {
+            final List<String> options = new ArrayList<>();
+            options.add("clear");
+            options.add("off");
+            if (sender.isAuthorized("essentials.nick.others")) {
+                options.addAll(getPlayers(server, sender));
+            }
+            return options;
+        } else if (args.length == 2 && sender.isAuthorized("essentials.nick.others")) {
+            final List<String> options = new ArrayList<>();
+            options.add("clear");
+            options.add("off");
+            return options;
         } else {
             return Collections.emptyList();
         }

@@ -1,6 +1,7 @@
 package com.earth2me.essentials.commands;
 
 import com.earth2me.essentials.CommandSource;
+import com.earth2me.essentials.PayHistoryManager;
 import com.earth2me.essentials.Trade;
 import com.earth2me.essentials.User;
 import com.earth2me.essentials.utils.AdventureUtil;
@@ -11,6 +12,7 @@ import net.ess3.api.MaxMoneyException;
 import net.ess3.api.TranslatableException;
 import net.ess3.api.events.UserBalanceUpdateEvent;
 import net.ess3.provider.PlayerLocaleProvider;
+import org.bukkit.ChatColor;
 import org.bukkit.Server;
 
 import java.math.BigDecimal;
@@ -25,6 +27,18 @@ public class Commandpay extends EssentialsLoopCommand {
 
     @Override
     public void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
+        if (args.length == 1 && "history".equalsIgnoreCase(args[0])) {
+            final List<String> history = PayHistoryManager.getInstance(ess).getHistory(user.getUUID());
+            if (history.isEmpty()) {
+                user.sendMessage(ChatColor.translateAlternateColorCodes('&', "&7You have no recent payment history."));
+            } else {
+                user.sendMessage(ChatColor.translateAlternateColorCodes('&', "&aRecent Payments (last " + history.size() + "):"));
+                for (final String entry : history) {
+                    user.sendMessage(ChatColor.translateAlternateColorCodes('&', "&8• &f" + entry));
+                }
+            }
+            return;
+        }
         if (args.length < 2) {
             throw new NotEnoughArgumentsException();
         }
@@ -80,8 +94,17 @@ public class Commandpay extends EssentialsLoopCommand {
                     user.getConfirmingPayments().put(player, amount);
                     return;
                 }
+                final boolean targetOffline = player.getBase() == null || !player.getBase().isOnline();
                 user.payUser(player, amount, UserBalanceUpdateEvent.Cause.COMMAND_PAY);
                 user.getConfirmingPayments().remove(player);
+                PayHistoryManager.getInstance(ess).recordPayment(
+                        user.getUUID(),
+                        user.getName(),
+                        player.getUUID(),
+                        player.getName(),
+                        NumberUtil.displayCurrency(amount, ess),
+                        targetOffline
+                );
                 Trade.log("Command", "Pay", "Player", user.getName(), new Trade(amount, ess), player.getName(), new Trade(amount, ess), user.getLocation(), user.getMoney(), ess);
             } catch (final MaxMoneyException ex) {
                 user.sendTl("maxMoney");
@@ -109,8 +132,10 @@ public class Commandpay extends EssentialsLoopCommand {
     @Override
     protected List<String> getTabCompleteOptions(final Server server, final CommandSource sender, final String commandLabel, final String[] args) {
         if (args.length == 1) {
-            return getPlayers(server, sender);
-        } else if (args.length == 2) {
+            final List<String> options = new java.util.ArrayList<>(getPlayers(server, sender));
+            options.add("history");
+            return options;
+        } else if (args.length == 2 && !"history".equalsIgnoreCase(args[0])) {
             return Lists.newArrayList(ess.getSettings().getMinimumPayAmount().toString());
         } else {
             return Collections.emptyList();

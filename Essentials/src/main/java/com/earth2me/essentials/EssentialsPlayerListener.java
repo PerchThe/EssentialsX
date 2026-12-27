@@ -532,6 +532,8 @@ public class EssentialsPlayerListener implements Listener {
             }
         }
 
+        PayHistoryManager.getInstance(ess).notifyOfflinePayments(user);
+
         if (user.isAuthorized("essentials.fly.safelogin")) {
             user.getBase().setFallDistance(0);
             if (LocationUtil.shouldFly(ess, user.getLocation())) {
