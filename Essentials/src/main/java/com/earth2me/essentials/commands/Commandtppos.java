@@ -11,49 +11,74 @@ import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.regex.Pattern;
 
 public class Commandtppos extends EssentialsCommand {
     public Commandtppos() {
         super("tppos");
     }
 
+    private void clearTpposCooldown(final User user) {
+        if (user == null) {
+            return;
+        }
+        for (final Pattern pattern : new ArrayList<>(user.getCommandCooldowns().keySet())) {
+            if (pattern.matcher("tppos").matches() || pattern.matcher("tppos 0 0 0").matches()) {
+                user.clearCommandCooldown(pattern);
+            }
+        }
+    }
+
     @Override
     public void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
-        if (args.length < 3) {
-            throw new NotEnoughArgumentsException();
-        }
+        try {
+            if (args.length < 3) {
+                throw new NotEnoughArgumentsException();
+            }
 
-        final double x = args[0].startsWith("~") ? user.getLocation().getX() + (args[0].length() > 1 ? Double.parseDouble(args[0].substring(1)) : 0) : Double.parseDouble(args[0]);
-        final double y = args[1].startsWith("~") ? user.getLocation().getY() + (args[1].length() > 1 ? Double.parseDouble(args[1].substring(1)) : 0) : Double.parseDouble(args[1]);
-        final double z = args[2].startsWith("~") ? user.getLocation().getZ() + (args[2].length() > 1 ? Double.parseDouble(args[2].substring(1)) : 0) : Double.parseDouble(args[2]);
-        final Location loc = new Location(user.getWorld(), x, y, z, user.getLocation().getYaw(), user.getLocation().getPitch());
-        if (args.length == 4) {
-            final World w = ess.getWorld(args[3]);
-            if (user.getWorld() != w && ess.getSettings().isWorldTeleportPermissions() && !user.isAuthorized("essentials.worlds." + w.getName())) {
-                throw new TranslatableException("noPerm", "essentials.worlds." + w.getName());
+            final double x = args[0].startsWith("~") ? user.getLocation().getX() + (args[0].length() > 1 ? Double.parseDouble(args[0].substring(1)) : 0) : Double.parseDouble(args[0]);
+            final double y = args[1].startsWith("~") ? user.getLocation().getY() + (args[1].length() > 1 ? Double.parseDouble(args[1].substring(1)) : 0) : Double.parseDouble(args[1]);
+            final double z = args[2].startsWith("~") ? user.getLocation().getZ() + (args[2].length() > 1 ? Double.parseDouble(args[2].substring(1)) : 0) : Double.parseDouble(args[2]);
+            final Location loc = new Location(user.getWorld(), x, y, z, user.getLocation().getYaw(), user.getLocation().getPitch());
+            if (args.length == 4) {
+                final World w = ess.getWorld(args[3]);
+                if (user.getWorld() != w && ess.getSettings().isWorldTeleportPermissions() && !user.isAuthorized("essentials.worlds." + w.getName())) {
+                    throw new TranslatableException("noPerm", "essentials.worlds." + w.getName());
+                }
+                loc.setWorld(w);
             }
-            loc.setWorld(w);
-        }
-        if (args.length > 4) {
-            loc.setYaw((FloatUtil.parseFloat(args[3]) + 360) % 360);
-            loc.setPitch(FloatUtil.parseFloat(args[4]));
-        }
-        if (args.length > 5) {
-            final World w = ess.getWorld(args[5]);
-            if (user.getWorld() != w && ess.getSettings().isWorldTeleportPermissions() && !user.isAuthorized("essentials.worlds." + w.getName())) {
-                throw new TranslatableException("noPerm", "essentials.worlds." + w.getName());
+            if (args.length > 4) {
+                loc.setYaw((FloatUtil.parseFloat(args[3]) + 360) % 360);
+                loc.setPitch(FloatUtil.parseFloat(args[4]));
             }
-            loc.setWorld(w);
+            if (args.length > 5) {
+                final World w = ess.getWorld(args[5]);
+                if (user.getWorld() != w && ess.getSettings().isWorldTeleportPermissions() && !user.isAuthorized("essentials.worlds." + w.getName())) {
+                    throw new TranslatableException("noPerm", "essentials.worlds." + w.getName());
+                }
+                loc.setWorld(w);
+            }
+            if (x > 30000000 || y > 30000000 || z > 30000000 || x < -30000000 || y < -30000000 || z < -30000000) {
+                throw new NotEnoughArgumentsException(user.playerTl("teleportInvalidLocation"));
+            }
+            final Trade charge = new Trade(this.getName(), ess);
+            charge.isAffordableFor(user);
+            user.sendTl("teleporting", loc.getWorld().getName(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
+            final CompletableFuture<Boolean> future = getNewExceptionFuture(user.getSource(), commandLabel);
+            future.whenComplete((result, ex) -> {
+                if (ex != null || Boolean.FALSE.equals(result)) {
+                    clearTpposCooldown(user);
+                }
+            });
+            user.getAsyncTeleport().teleport(loc, charge, TeleportCause.COMMAND, future);
+        } catch (final Exception ex) {
+            clearTpposCooldown(user);
+            throw ex;
         }
-        if (x > 30000000 || y > 30000000 || z > 30000000 || x < -30000000 || y < -30000000 || z < -30000000) {
-            throw new NotEnoughArgumentsException(user.playerTl("teleportInvalidLocation"));
-        }
-        final Trade charge = new Trade(this.getName(), ess);
-        charge.isAffordableFor(user);
-        user.sendTl("teleporting", loc.getWorld().getName(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
-        user.getAsyncTeleport().teleport(loc, charge, TeleportCause.COMMAND, getNewExceptionFuture(user.getSource(), commandLabel));
 
         throw new NoChargeException();
     }
