@@ -22,6 +22,8 @@ public class Commandnick extends EssentialsLoopCommand {
 
     @Override
     public void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
+        final Pattern appliedCooldownPattern = user.getLastAppliedCommandCooldownPattern();
+        final long appliedCooldownExpiry = user.getLastAppliedCommandCooldownExpiry();
         try {
             if (args.length < 1) {
                 throw new NotEnoughArgumentsException();
@@ -34,7 +36,7 @@ public class Commandnick extends EssentialsLoopCommand {
                 updatePlayer(server, user.getSource(), user, formatNickname(user, args[0]).split(" "));
             }
         } catch (final Exception ex) {
-            clearNickCooldown(user);
+            user.clearLastAppliedCommandCooldown(appliedCooldownPattern, appliedCooldownExpiry);
             throw ex;
         }
     }
@@ -51,16 +53,16 @@ public class Commandnick extends EssentialsLoopCommand {
     @Override
     protected void updatePlayer(final Server server, final CommandSource sender, final User target, final String[] args) throws NotEnoughArgumentsException {
         final String nick = args[0];
-        if ("off".equalsIgnoreCase(nick) || "clear".equalsIgnoreCase(nick) || "remove".equalsIgnoreCase(nick)) {
+        if (isClearAlias(nick)) {
             if (target.getNickname() == null) {
-                clearNickCooldown(sender.getUser());
+                clearJustAppliedNickCooldown(sender.getUser());
                 sender.sendMessage(org.bukkit.ChatColor.GRAY + "You don't have a nickname set.");
                 return;
             }
             if (setNickname(server, sender, target, null)) {
                 target.sendTl("nickNoMore");
             } else {
-                clearNickCooldown(sender.getUser());
+                clearJustAppliedNickCooldown(sender.getUser());
             }
         } else if (target.getName().equalsIgnoreCase(nick)) {
             if (setNickname(server, sender, target, nick)) {
@@ -70,21 +72,28 @@ public class Commandnick extends EssentialsLoopCommand {
                 }
                 target.sendTl("nickSet", ess.getSettings().changeDisplayName() ? target.getDisplayName() : nick);
             } else {
-                clearNickCooldown(sender.getUser());
+                clearJustAppliedNickCooldown(sender.getUser());
             }
         } else if (nickInUse(target, nick)) {
-            clearNickCooldown(sender.getUser());
+            clearJustAppliedNickCooldown(sender.getUser());
             throw new NotEnoughArgumentsException(sender.tl("nickInUse"));
         } else {
             if (setNickname(server, sender, target, nick)) {
                 target.sendTl("nickSet", ess.getSettings().changeDisplayName() ? target.getDisplayName() : nick);
             } else {
-                clearNickCooldown(sender.getUser());
+                clearJustAppliedNickCooldown(sender.getUser());
             }
         }
     }
 
+    private static boolean isClearAlias(final String nick) {
+        return "off".equalsIgnoreCase(nick) || "clear".equalsIgnoreCase(nick) || "remove".equalsIgnoreCase(nick);
+    }
+
     private String formatNickname(final User user, final String nick) throws Exception {
+        if (isClearAlias(nick)) {
+            return nick;
+        }
         final String newNick = user == null ? FormatUtil.replaceFormat(nick) : FormatUtil.formatString(user, "essentials.nick", nick);
         if (!newNick.matches(ess.getSettings().getNickRegex()) && user != null && !user.isAuthorized("essentials.nick.allowunsafe")) {
             throw new TranslatableException("nickNamesAlpha");
@@ -92,7 +101,7 @@ public class Commandnick extends EssentialsLoopCommand {
             throw new TranslatableException("nickTooLong");
         } else if (FormatUtil.stripFormat(newNick).length() < 1) {
             throw new TranslatableException("nickNamesAlpha");
-        } else if (user != null && user.isAuthorized("essentials.nick.changecolors") && !user.isAuthorized("essentials.nick.changecolors.bypass") && !FormatUtil.stripFormat(newNick).equals(user.getName()) && !nick.equalsIgnoreCase("off")) {
+        } else if (user != null && user.isAuthorized("essentials.nick.changecolors") && !user.isAuthorized("essentials.nick.changecolors.bypass") && !FormatUtil.stripFormat(newNick).equals(user.getName())) {
             throw new TranslatableException("nickNamesOnlyColorChanges");
         } else if (user != null && !user.isAuthorized("essentials.nick.blacklist.bypass") && isNickBanned(newNick)) {
             throw new TranslatableException("nickNameBlacklist", nick);
@@ -147,16 +156,12 @@ public class Commandnick extends EssentialsLoopCommand {
         return false;
     }
 
-    private void clearNickCooldown(final com.earth2me.essentials.IUser user) {
+    private void clearJustAppliedNickCooldown(final com.earth2me.essentials.IUser user) {
         if (!(user instanceof User)) {
             return;
         }
         final User u = (User) user;
-        for (final Pattern pattern : new ArrayList<>(u.getCommandCooldowns().keySet())) {
-            if (pattern.matcher("nick").matches() || pattern.matcher("nick test").matches()) {
-                u.clearCommandCooldown(pattern);
-            }
-        }
+        u.clearLastAppliedCommandCooldown(u.getLastAppliedCommandCooldownPattern(), u.getLastAppliedCommandCooldownExpiry());
     }
 
     @Override

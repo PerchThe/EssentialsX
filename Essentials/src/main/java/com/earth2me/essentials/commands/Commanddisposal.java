@@ -5,13 +5,27 @@ import com.earth2me.essentials.User;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.Server;
+import org.bukkit.block.Banner;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
+import org.bukkit.block.EntityBlockStorage;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.ArmorMeta;
+import org.bukkit.inventory.meta.BannerMeta;
 import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.BookMeta;
 import org.bukkit.inventory.meta.BundleMeta;
+import org.bukkit.inventory.meta.CompassMeta;
+import org.bukkit.inventory.meta.CrossbowMeta;
+import org.bukkit.inventory.meta.EnchantmentStorageMeta;
+import org.bukkit.inventory.meta.FireworkEffectMeta;
+import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.MapMeta;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.inventory.meta.SkullMeta;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -85,7 +99,56 @@ public class Commanddisposal extends EssentialsCommand {
         if (meta == null) {
             return false;
         }
-        if (meta.hasDisplayName() || meta.hasLore() || meta.hasEnchants() || !meta.getPersistentDataContainer().isEmpty()) {
+        if (meta.hasDisplayName()
+                || meta.hasItemName()
+                || meta.hasLore()
+                || meta.hasEnchants()
+                || meta.hasCustomModelData()
+                || meta.isUnbreakable()
+                || meta.hasAttributeModifiers()
+                || !meta.getPersistentDataContainer().isEmpty()) {
+            return true;
+        }
+        if (meta instanceof EnchantmentStorageMeta && ((EnchantmentStorageMeta) meta).hasStoredEnchants()) {
+            return true;
+        }
+        if (meta instanceof BookMeta) {
+            final BookMeta bookMeta = (BookMeta) meta;
+            if (bookMeta.hasPages() || bookMeta.hasTitle() || bookMeta.hasAuthor()) {
+                return true;
+            }
+        }
+        if (meta instanceof MapMeta) {
+            final MapMeta mapMeta = (MapMeta) meta;
+            if (mapMeta.hasMapId() || mapMeta.hasMapView()) {
+                return true;
+            }
+        }
+        if (meta instanceof SkullMeta) {
+            final SkullMeta skullMeta = (SkullMeta) meta;
+            if (skullMeta.hasOwner() || skullMeta.getOwningPlayer() != null) {
+                return true;
+            }
+        }
+        if (meta instanceof ArmorMeta && ((ArmorMeta) meta).hasTrim()) {
+            return true;
+        }
+        if (meta instanceof BannerMeta && ((BannerMeta) meta).numberOfPatterns() > 0) {
+            return true;
+        }
+        if (meta instanceof CompassMeta && ((CompassMeta) meta).hasLodestone()) {
+            return true;
+        }
+        if (meta instanceof FireworkMeta && ((FireworkMeta) meta).hasEffects()) {
+            return true;
+        }
+        if (meta instanceof FireworkEffectMeta && ((FireworkEffectMeta) meta).hasEffect()) {
+            return true;
+        }
+        if (meta instanceof PotionMeta && ((PotionMeta) meta).hasCustomEffects()) {
+            return true;
+        }
+        if (meta instanceof CrossbowMeta && ((CrossbowMeta) meta).hasChargedProjectiles()) {
             return true;
         }
         if (meta instanceof BundleMeta && !((BundleMeta) meta).getItems().isEmpty()) {
@@ -93,8 +156,17 @@ public class Commanddisposal extends EssentialsCommand {
         }
         if (meta instanceof BlockStateMeta) {
             final BlockStateMeta bsm = (BlockStateMeta) meta;
-            if (bsm.hasBlockState() && bsm.getBlockState() instanceof Container) {
-                return !((Container) bsm.getBlockState()).getInventory().isEmpty();
+            if (bsm.hasBlockState()) {
+                final BlockState state = bsm.getBlockState();
+                if (state instanceof Container && !((Container) state).getInventory().isEmpty()) {
+                    return true;
+                }
+                if (state instanceof EntityBlockStorage && ((EntityBlockStorage<?>) state).getEntityCount() > 0) {
+                    return true;
+                }
+                if (state instanceof Banner && ((Banner) state).numberOfPatterns() > 0) {
+                    return true;
+                }
             }
         }
         return false;

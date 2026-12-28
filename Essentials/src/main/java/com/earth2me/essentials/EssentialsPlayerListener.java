@@ -21,6 +21,7 @@ import io.papermc.paper.event.connection.configuration.AsyncPlayerConnectionConf
 import io.papermc.paper.event.player.PlayerServerFullCheckEvent;
 import net.ess3.api.IEssentials;
 import net.ess3.api.events.AfkStatusChangeEvent;
+import net.ess3.api.events.FlyStatusChangeEvent;
 import net.ess3.provider.CommandSendListenerProvider;
 import net.ess3.provider.FormattedCommandAliasProvider;
 import net.ess3.provider.InventoryViewProvider;
@@ -192,16 +193,13 @@ public class EssentialsPlayerListener implements Listener {
             user.enableInvulnerabilityAfterTeleport();
         }
 
-        // Restore persistent fly immediately upon respawning
-        NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+        // Restore persistent fly upon respawning without forcing mid-air flight on solid ground or bypassing NoFlight
+        final NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
         if (user.getBase().getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
             if (user.isAuthorized("essentials.fly")) {
-                ess.scheduleSyncDelayedTask(() -> {
-                    if (user.getBase().isOnline()) {
-                        user.getBase().setAllowFlight(true);
-                        user.getBase().setFlying(true);
-                    }
-                }, 1);
+                ess.scheduleSyncDelayedTask(() -> restorePersistentFlight(user, false), 1L);
+            } else {
+                user.getBase().getPersistentDataContainer().remove(flyKey);
             }
         }
     }
@@ -211,17 +209,75 @@ public class EssentialsPlayerListener implements Listener {
         if (event.getEntity() instanceof Player) {
             final Player player = (Player) event.getEntity();
             final User user = ess.getUser(player);
-            NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+            final NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
 
-            // If a player pops a totem, forcefully retain their flight state
+            // Only retain flight on totem pop if the player ALREADY had flight allowed at that location (never bypass NoFlight)
             if (player.getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
                 if (user.isAuthorized("essentials.fly")) {
-                    ess.scheduleSyncDelayedTask(() -> {
-                        player.setAllowFlight(true);
-                        player.setFlying(true);
-                    }, 1);
+                    final boolean wasAllowedFlight = player.getAllowFlight();
+                    final boolean wasFlying = player.isFlying();
+                    if (wasAllowedFlight) {
+                        ess.scheduleSyncDelayedTask(() -> restorePersistentFlight(user, wasFlying), 1L);
+                    }
+                } else {
+                    player.getPersistentDataContainer().remove(flyKey);
                 }
             }
+        }
+    }
+
+    private void restorePersistentFlight(final User user, final boolean forceMidAir) {
+        final Player player = user.getBase();
+        if (!player.isOnline() || player.isDead()) {
+            return;
+        }
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+        if (!user.isAuthorized("essentials.fly")) {
+            player.getPersistentDataContainer().remove(new NamespacedKey((Plugin) ess, "persistent_fly"));
+            return;
+        }
+        final Location loc = player.getLocation();
+        if (isFlightBlockedByGPFlags(player, loc)) {
+            return;
+        }
+        if (!player.getAllowFlight()) {
+            final FlyStatusChangeEvent flyEvent = new FlyStatusChangeEvent(user, user, true);
+            ess.getServer().getPluginManager().callEvent(flyEvent);
+            if (flyEvent.isCancelled()) {
+                return;
+            }
+        }
+        player.setFallDistance(0f);
+        player.setAllowFlight(true);
+        if (forceMidAir || LocationUtil.shouldFly(ess, loc)) {
+            player.setFlying(true);
+        }
+    }
+
+    private boolean isFlightBlockedByGPFlags(final Player player, final Location location) {
+        if (player == null || location == null || location.getWorld() == null) {
+            return false;
+        }
+        try {
+            final Plugin gpFlags = ess.getServer().getPluginManager().getPlugin("GPFlags");
+            final Plugin gp = ess.getServer().getPluginManager().getPlugin("GriefPrevention");
+            if (gpFlags == null || !gpFlags.isEnabled() || gp == null || !gp.isEnabled()) {
+                return false;
+            }
+            final Object dataStore = gp.getClass().getField("dataStore").get(gp);
+            final Class<?> claimClass = Class.forName("me.ryanhamshire.GriefPrevention.Claim", true, gp.getClass().getClassLoader());
+            final Object claim = dataStore.getClass()
+                    .getMethod("getClaimAt", Location.class, boolean.class, claimClass)
+                    .invoke(dataStore, location, false, null);
+            final Class<?> noFlightClass = Class.forName("me.ryanhamshire.GPFlags.flags.FlagDef_NoFlight", true, gpFlags.getClass().getClassLoader());
+            final Object allowed = noFlightClass
+                    .getMethod("letPlayerFly", Player.class, Location.class, claimClass)
+                    .invoke(null, player, location, claim);
+            return Boolean.FALSE.equals(allowed);
+        } catch (final Throwable ignored) {
+            return false;
         }
     }
 
@@ -545,17 +601,11 @@ public class EssentialsPlayerListener implements Listener {
             }
         }
 
-        // Restore fly state seamlessly from the persistent container
-        NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+        // Restore fly state seamlessly from the persistent container (respecting NoFlight)
+        final NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
         if (user.getBase().getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
             if (user.isAuthorized("essentials.fly")) {
-                user.getBase().setFallDistance(0);
-                user.getBase().setAllowFlight(true);
-
-                // If they logged off flying mid-air (or we just want them hovering when they log in)
-                if (LocationUtil.shouldFly(ess, user.getLocation())) {
-                    user.getBase().setFlying(true);
-                }
+                restorePersistentFlight(user, false);
             } else {
                 // Remove the tag if their rank expired (e.g., lost Eucalyptus)
                 user.getBase().getPersistentDataContainer().remove(flyKey);
@@ -877,6 +927,8 @@ public class EssentialsPlayerListener implements Listener {
             user.updateActivityOnInteract(broadcast);
         }
 
+        user.setLastAppliedCommandCooldown(null, 0L);
+
         if (ess.getSettings().isCommandCooldownsEnabled()
                 && !user.isAuthorized("essentials.commandcooldowns.bypass")
                 && (pluginCommand == null || !user.isAuthorized("essentials.commandcooldowns.bypass." + pluginCommand.getName()))) {
@@ -906,6 +958,7 @@ public class EssentialsPlayerListener implements Listener {
                     }
                     final Date expiry = new Date(System.currentTimeMillis() + cooldownEntry.getValue());
                     user.addCommandCooldown(cooldownEntry.getKey(), expiry, ess.getSettings().isCommandCooldownPersistent(fullCommand));
+                    user.setLastAppliedCommandCooldown(cooldownEntry.getKey(), expiry.getTime());
                 }
             }
         }
@@ -914,7 +967,7 @@ public class EssentialsPlayerListener implements Listener {
     @EventHandler(priority = EventPriority.NORMAL)
     public void onPlayerChangedWorldFlyReset(final PlayerChangedWorldEvent event) {
         final User user = ess.getUser(event.getPlayer());
-        NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+        final NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
 
         if (ess.getSettings().isWorldChangeFlyResetEnabled()) {
             if (user.getBase().getGameMode() != GameMode.CREATIVE
@@ -925,12 +978,12 @@ public class EssentialsPlayerListener implements Listener {
             }
         }
 
-        // Force restore if they have the persistent toggle on
+        // Restore persistent fly on world change while respecting NoFlight
         if (user.getBase().getPersistentDataContainer().has(flyKey, PersistentDataType.BYTE)) {
             if (user.isAuthorized("essentials.fly")) {
-                ess.scheduleSyncDelayedTask(() -> {
-                    user.getBase().setAllowFlight(true);
-                }, 1L);
+                ess.scheduleSyncDelayedTask(() -> restorePersistentFlight(user, false), 1L);
+            } else {
+                user.getBase().getPersistentDataContainer().remove(flyKey);
             }
         }
 

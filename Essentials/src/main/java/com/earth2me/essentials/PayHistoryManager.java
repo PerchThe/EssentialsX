@@ -6,6 +6,11 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -21,7 +26,10 @@ public final class PayHistoryManager {
     private final IEssentials ess;
     private final File file;
     private final Object lock = new Object();
-    private YamlConfiguration config;
+    private final Object fileLock = new Object();
+    private final YamlConfiguration config;
+    private long saveVersion = 0L;
+    private long lastWrittenVersion = 0L;
 
     private PayHistoryManager(final IEssentials ess) {
         this.ess = ess;
@@ -98,20 +106,32 @@ public final class PayHistoryManager {
     }
 
     private void saveAsync() {
+        final long version = ++saveVersion;
         final String snapshot = config.saveToString();
-        ess.runTaskAsynchronously(() -> {
-            synchronized (file) {
-                try {
-                    if (!file.getParentFile().exists()) {
-                        file.getParentFile().mkdirs();
-                    }
-                    final YamlConfiguration out = new YamlConfiguration();
-                    out.loadFromString(snapshot);
-                    out.save(file);
-                } catch (final IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
-                    ess.getLogger().log(Level.WARNING, "Failed to save pay_history.yml", ex);
-                }
+        ess.runTaskAsynchronously(() -> writeSnapshot(version, snapshot));
+    }
+
+    private void writeSnapshot(final long version, final String snapshot) {
+        synchronized (fileLock) {
+            if (version <= lastWrittenVersion) {
+                return;
             }
-        });
+            try {
+                if (file.getParentFile() != null && !file.getParentFile().exists()) {
+                    file.getParentFile().mkdirs();
+                }
+                final Path target = file.toPath();
+                final Path temp = target.resolveSibling(file.getName() + ".tmp");
+                Files.write(temp, snapshot.getBytes(StandardCharsets.UTF_8));
+                try {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (final AtomicMoveNotSupportedException ex) {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                lastWrittenVersion = version;
+            } catch (final IOException ex) {
+                ess.getLogger().log(Level.WARNING, "Failed to save pay_history.yml", ex);
+            }
+        }
     }
 }

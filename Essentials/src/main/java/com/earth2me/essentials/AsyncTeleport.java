@@ -181,6 +181,10 @@ public class AsyncTeleport implements IAsyncTeleport {
         }
 
         final Location targetLoc = target.getLocation();
+        if (targetLoc == null || targetLoc.getWorld() == null) {
+            future.completeExceptionally(new TranslatableException("destinationNotSet"));
+            return;
+        }
         if (ess.getSettings().isTeleportSafetyEnabled() && !ess.getSettings().isForceDisableTeleportSafety() && LocationUtil.isBlockOutsideWorldBorder(targetLoc.getWorld(), targetLoc.getBlockX(), targetLoc.getBlockZ())) {
             targetLoc.setX(LocationUtil.getXInsideWorldBorder(targetLoc.getWorld(), targetLoc.getBlockX()));
             targetLoc.setZ(LocationUtil.getZInsideWorldBorder(targetLoc.getWorld(), targetLoc.getBlockZ()));
@@ -448,6 +452,10 @@ public class AsyncTeleport implements IAsyncTeleport {
     public void back(final IUser teleporter, final Trade chargeFor, final CompletableFuture<Boolean> future) {
         tpType = TeleportType.BACK;
         final Location loc = teleportOwner.getLastLocation();
+        if (loc == null || loc.getWorld() == null) {
+            future.completeExceptionally(new TranslatableException("noLocationFound"));
+            return;
+        }
         teleportOwner.sendTl("backUsageMsg", loc.getWorld().getName(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
         teleportOther(teleporter, teleportOwner, new LocationTarget(loc), chargeFor, TeleportCause.COMMAND, future);
     }

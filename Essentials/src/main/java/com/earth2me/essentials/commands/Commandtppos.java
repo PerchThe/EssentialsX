@@ -11,7 +11,6 @@ import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.event.player.PlayerTeleportEvent.TeleportCause;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -22,19 +21,10 @@ public class Commandtppos extends EssentialsCommand {
         super("tppos");
     }
 
-    private void clearTpposCooldown(final User user) {
-        if (user == null) {
-            return;
-        }
-        for (final Pattern pattern : new ArrayList<>(user.getCommandCooldowns().keySet())) {
-            if (pattern.matcher("tppos").matches() || pattern.matcher("tppos 0 0 0").matches()) {
-                user.clearCommandCooldown(pattern);
-            }
-        }
-    }
-
     @Override
     public void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
+        final Pattern appliedCooldownPattern = user.getLastAppliedCommandCooldownPattern();
+        final long appliedCooldownExpiry = user.getLastAppliedCommandCooldownExpiry();
         try {
             if (args.length < 3) {
                 throw new NotEnoughArgumentsException();
@@ -71,12 +61,12 @@ public class Commandtppos extends EssentialsCommand {
             final CompletableFuture<Boolean> future = getNewExceptionFuture(user.getSource(), commandLabel);
             future.whenComplete((result, ex) -> {
                 if (ex != null || Boolean.FALSE.equals(result)) {
-                    clearTpposCooldown(user);
+                    user.clearLastAppliedCommandCooldown(appliedCooldownPattern, appliedCooldownExpiry);
                 }
             });
             user.getAsyncTeleport().teleport(loc, charge, TeleportCause.COMMAND, future);
         } catch (final Exception ex) {
-            clearTpposCooldown(user);
+            user.clearLastAppliedCommandCooldown(appliedCooldownPattern, appliedCooldownExpiry);
             throw ex;
         }
 

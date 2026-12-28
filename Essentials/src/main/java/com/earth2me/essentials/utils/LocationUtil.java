@@ -27,10 +27,11 @@ public final class LocationUtil {
             "FLOWING_WATER", "WATER");
     // Types checked by isBlockDamaging
     private static final Set<Material> DAMAGING_TYPES = EnumUtil.getAllMatching(Material.class,
-            "CACTUS", "CAMPFIRE", "FIRE", "MAGMA_BLOCK", "SOUL_CAMPFIRE", "SOUL_FIRE", "SWEET_BERRY_BUSH", "WITHER_ROSE");
+            "CACTUS", "CAMPFIRE", "FIRE", "MAGMA_BLOCK", "POWDER_SNOW", "SOUL_CAMPFIRE", "SOUL_FIRE", "SWEET_BERRY_BUSH", "WITHER_ROSE");
     private static final Set<Material> LAVA_TYPES = EnumUtil.getAllMatching(Material.class,
             "FLOWING_LAVA", "LAVA", "STATIONARY_LAVA");
-    private static final Material PORTAL = EnumUtil.getMaterial("NETHER_PORTAL", "PORTAL");
+    private static final Set<Material> PORTAL_TYPES = EnumUtil.getAllMatching(Material.class,
+            "NETHER_PORTAL", "PORTAL", "END_PORTAL", "ENDER_PORTAL", "END_GATEWAY");
     private static final Material LIGHT = EnumUtil.getMaterial("LIGHT");
 
     private static final Material PATH = EnumUtil.getMaterial("GRASS_PATH");
@@ -70,9 +71,7 @@ public final class LocationUtil {
         // Remove dangerous/damaging non-solid blocks from hollow materials to prevent false-safeties
         HOLLOW_MATERIALS.removeAll(DAMAGING_TYPES);
         HOLLOW_MATERIALS.removeAll(LAVA_TYPES);
-        if (PORTAL != null) {
-            HOLLOW_MATERIALS.remove(PORTAL);
-        }
+        HOLLOW_MATERIALS.removeAll(PORTAL_TYPES);
 
         // Light blocks can be passed through and are not considered transparent for some reason
         if (LIGHT != null) {
@@ -158,9 +157,24 @@ public final class LocationUtil {
     }
 
     public static boolean isBlockUnsafeForUser(IEssentials ess, final IUser user, final World world, final int x, final int y, final int z) {
-        boolean validUser = user.getBase().isOnline() && world.equals(user.getBase().getWorld());
-        boolean isInvulnerable = validUser && (user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled());
-        boolean canFly = validUser && user.getBase().getAllowFlight();
+        if (world == null) {
+            return true;
+        }
+        final int minY = ess == null ? world.getMinHeight() : ess.provider(WorldInfoProvider.class).getMinHeight(world);
+        final int maxY = ess == null ? world.getMaxHeight() : ess.provider(WorldInfoProvider.class).getMaxHeight(world);
+
+        if (isBlockOutsideWorldBorder(world, x, z)) {
+            return true;
+        }
+
+        final boolean validUser = user.getBase().isOnline() && world.equals(user.getBase().getWorld());
+        final boolean isCreativeOrSpectator = validUser && (user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR);
+        final boolean isInvulnerable = isCreativeOrSpectator || (validUser && user.isGodModeEnabled());
+        final boolean canFly = validUser && user.getBase().getAllowFlight();
+
+        if (!isCreativeOrSpectator && (y <= minY || y > maxY)) {
+            return true;
+        }
 
         if (isInvulnerable && canFly) {
             return false;
@@ -170,12 +184,12 @@ public final class LocationUtil {
             return true;
         }
 
-        // If they can fly, hovering over air is entirely safe
+        // If they can fly, hovering over air within valid world height & border is safe
         if (isBlockAboveAir(ess, world, x, y, z)) {
             return !canFly;
         }
 
-        return isBlockOutsideWorldBorder(world, x, z);
+        return false;
     }
 
     public static boolean isBlockUnsafe(IEssentials ess, final World world, final int x, final int y, final int z) {
@@ -191,7 +205,7 @@ public final class LocationUtil {
             return true;
         }
 
-        if (block == PORTAL) {
+        if (PORTAL_TYPES.contains(block) || PORTAL_TYPES.contains(below) || PORTAL_TYPES.contains(above)) {
             return true;
         }
 
@@ -216,30 +230,40 @@ public final class LocationUtil {
     }
 
     public static Location getSafeDestination(final IEssentials ess, final IUser user, final Location loc) throws Exception {
+        if (loc == null || loc.getWorld() == null) {
+            throw new TranslatableException("destinationNotSet");
+        }
         if (!user.getBase().isOnline()) {
             return getSafeDestination(ess, loc);
         }
 
-        boolean isInvulnerable = user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR || user.isGodModeEnabled();
-        boolean canFly = user.getBase().getAllowFlight();
-        boolean isFlying = user.getBase().isFlying();
-        boolean bypassSafety = ess == null || !ess.getSettings().isAlwaysTeleportSafety();
+        final World world = loc.getWorld();
+        final int minY = ess == null ? world.getMinHeight() : ess.provider(WorldInfoProvider.class).getMinHeight(world);
+        final int maxY = ess == null ? world.getMaxHeight() : ess.provider(WorldInfoProvider.class).getMaxHeight(world);
+        final int blockX = loc.getBlockX();
+        final int blockY = (int) Math.round(loc.getY());
+        final int blockZ = loc.getBlockZ();
+        final boolean insideBorder = !isBlockOutsideWorldBorder(world, blockX, blockZ) && world.getWorldBorder().isInside(loc);
+        final boolean withinHeight = loc.getY() > minY + 1 && loc.getY() <= maxY;
 
-        if (isFlying && loc.getWorld() != null) {
-            final int minY = ess == null ? loc.getWorld().getMinHeight() : ess.provider(WorldInfoProvider.class).getMinHeight(loc.getWorld());
-            if (loc.getY() > minY + 1 && !isBlockDamaging(loc.getWorld(), loc.getBlockX(), (int) Math.round(loc.getY()), loc.getBlockZ())) {
-                user.getBase().setFlying(true);
-                if (ess == null || ess.getSettings().isTeleportToCenterLocation()) {
-                    return getRoundedDestination(loc);
-                } else {
-                    return loc;
-                }
+        final boolean isCreativeOrSpectator = user.getBase().getGameMode() == GameMode.CREATIVE || user.getBase().getGameMode() == GameMode.SPECTATOR;
+        final boolean isInvulnerable = isCreativeOrSpectator || user.isGodModeEnabled();
+        final boolean canFly = user.getBase().getAllowFlight();
+        final boolean isFlying = user.getBase().isFlying();
+        final boolean bypassSafety = ess == null || !ess.getSettings().isAlwaysTeleportSafety();
+
+        if (isFlying && insideBorder && withinHeight && !isBlockDamaging(world, blockX, blockY, blockZ)) {
+            user.getBase().setFlying(true);
+            if (ess == null || ess.getSettings().isTeleportToCenterLocation()) {
+                return getRoundedDestination(loc);
+            } else {
+                return loc;
             }
         }
 
-        if (bypassSafety) {
-            // Verify if user can bypass placement: invulnerable, OR they can fly and the block won't hurt/suffocate them
-            if (isInvulnerable || (canFly && !isBlockDamaging(loc.getWorld(), loc.getBlockX(), (int) Math.round(loc.getY()), loc.getBlockZ()))) {
+        if (bypassSafety && insideBorder) {
+            // Verify if user can bypass placement: creative/spectator, OR within safe world height and invulnerable/flying into non-damaging space
+            if (isCreativeOrSpectator || (withinHeight && (isInvulnerable || (canFly && !isBlockDamaging(world, blockX, blockY, blockZ))))) {
                 if (canFly && shouldFly(ess, loc)) {
                     user.getBase().setFlying(true);
                 }

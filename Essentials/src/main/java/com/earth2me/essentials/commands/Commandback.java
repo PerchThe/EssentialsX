@@ -39,7 +39,7 @@ public class Commandback extends EssentialsCommand {
     }
 
     private void teleportBack(final CommandSource sender, final User user, final String commandLabel) throws Exception {
-        if (user.getLastLocation() == null) {
+        if (user.getLastLocation() == null || user.getLastLocation().getWorld() == null) {
             throw new TranslatableException("noLocationFound");
         }
 

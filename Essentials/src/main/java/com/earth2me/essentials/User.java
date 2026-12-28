@@ -53,6 +53,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
+import java.util.regex.Pattern;
 
 import static com.earth2me.essentials.I18n.tlLiteral;
 import static com.earth2me.essentials.I18n.tlLocale;
@@ -101,6 +102,8 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
     private transient final List<String> signCopy = Lists.newArrayList("", "", "", "");
     private transient long lastVanishTime = System.currentTimeMillis();
     private transient int flightTick = -1;
+    private transient Pattern lastAppliedCooldownPattern;
+    private transient long lastAppliedCooldownExpiry;
     private String lastLocaleString;
     private Locale playerLocale;
 
@@ -1317,5 +1320,32 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
 
     public void setFlightTick(int flightTick) {
         this.flightTick = flightTick;
+    }
+
+    public void setLastAppliedCommandCooldown(final Pattern pattern, final long expiry) {
+        this.lastAppliedCooldownPattern = pattern;
+        this.lastAppliedCooldownExpiry = expiry;
+    }
+
+    public Pattern getLastAppliedCommandCooldownPattern() {
+        return lastAppliedCooldownPattern;
+    }
+
+    public long getLastAppliedCommandCooldownExpiry() {
+        return lastAppliedCooldownExpiry;
+    }
+
+    public void clearLastAppliedCommandCooldown(final Pattern expectedPattern, final long expectedExpiry) {
+        if (expectedPattern == null) {
+            return;
+        }
+        final Long currentExpiry = getCommandCooldowns().get(expectedPattern);
+        if (currentExpiry != null && currentExpiry.longValue() == expectedExpiry) {
+            clearCommandCooldown(expectedPattern);
+        }
+        if (expectedPattern.equals(this.lastAppliedCooldownPattern) && this.lastAppliedCooldownExpiry == expectedExpiry) {
+            this.lastAppliedCooldownPattern = null;
+            this.lastAppliedCooldownExpiry = 0L;
+        }
     }
 }
