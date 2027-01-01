@@ -26,13 +26,13 @@ public class Commandtpohere extends EssentialsCommand {
             throw new TranslatableException("noPerm", "essentials.worlds." + user.getWorld().getName());
         }
 
-        player.getAsyncTeleport().now(user.getBase(), false, TeleportCause.COMMAND, getNewExceptionFuture(user.getSource(), commandLabel));
+        player.getAsyncTeleport().now(user, user.getBase(), false, TeleportCause.COMMAND, getNewExceptionFuture(user.getSource(), commandLabel));
     }
 
     @Override
     protected List<String> getTabCompleteOptions(final Server server, final User user, final String commandLabel, final String[] args) {
         if (args.length == 1) {
-            return getPlayers(server, user);
+            return getPlayers(user);
         } else {
             return Collections.emptyList();
         }

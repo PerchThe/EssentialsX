@@ -37,8 +37,10 @@ public class Commandfly extends EssentialsToggleCommand {
             user.getBase().setFallDistance(0f);
             user.getBase().setAllowFlight(enabled);
 
+            user.setFlyModeEnabled(enabled);
+
             // Use PersistentDataContainer to save the fly state permanently
-            NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
+            final NamespacedKey flyKey = new NamespacedKey((Plugin) ess, "persistent_fly");
             if (enabled) {
                 user.getBase().getPersistentDataContainer().set(flyKey, PersistentDataType.BYTE, (byte) 1);
             } else {

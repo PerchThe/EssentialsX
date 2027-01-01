@@ -4,7 +4,7 @@ import com.earth2me.essentials.CommandSource;
 import com.earth2me.essentials.PayHistoryManager;
 import com.earth2me.essentials.Trade;
 import com.earth2me.essentials.User;
-import com.earth2me.essentials.utils.AdventureUtil;
+import com.earth2me.essentials.adventure.AdventureUtil;
 import com.earth2me.essentials.utils.NumberUtil;
 import com.earth2me.essentials.utils.StringUtil;
 import com.google.common.collect.Lists;
@@ -132,7 +132,7 @@ public class Commandpay extends EssentialsLoopCommand {
     @Override
     protected List<String> getTabCompleteOptions(final Server server, final CommandSource sender, final String commandLabel, final String[] args) {
         if (args.length == 1) {
-            final List<String> options = new java.util.ArrayList<>(getPlayers(server, sender));
+            final List<String> options = new java.util.ArrayList<>(getPlayers(sender));
             options.add("history");
             return options;
         } else if (args.length == 2 && !"history".equalsIgnoreCase(args[0])) {

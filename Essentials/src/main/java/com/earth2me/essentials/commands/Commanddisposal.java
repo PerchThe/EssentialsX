@@ -44,7 +44,8 @@ public class Commanddisposal extends EssentialsCommand {
     protected void run(final Server server, final User user, final String commandLabel, final String[] args) throws Exception {
         if (args.length == 0) {
             user.sendTl("openingDisposal");
-            user.getBase().openInventory(ess.getServer().createInventory(user.getBase(), 54, user.playerTl("disposal")));
+            final String title = ess.getAdventureFacet().miniToLegacy(user.playerTl("disposal"));
+            user.getBase().openInventory(ess.getServer().createInventory(user.getBase(), 54, title));
             return;
         }
 

@@ -171,7 +171,7 @@ public class Commandnick extends EssentialsLoopCommand {
             options.add("clear");
             options.add("off");
             if (sender.isAuthorized("essentials.nick.others")) {
-                options.addAll(getPlayers(server, sender));
+                options.addAll(getPlayers(sender));
             }
             return options;
         } else if (args.length == 2 && sender.isAuthorized("essentials.nick.others")) {

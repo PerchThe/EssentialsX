@@ -40,7 +40,7 @@ public class Commandtpo extends EssentialsCommand {
                 }
 
                 final CompletableFuture<Boolean> future = getNewExceptionFuture(user.getSource(), commandLabel);
-                target.getAsyncTeleport().now(toPlayer.getBase(), false, TeleportCause.COMMAND, future);
+                target.getAsyncTeleport().now(user, toPlayer.getBase(), false, TeleportCause.COMMAND, future);
                 future.thenAccept(success -> {
                     if (success) {
                         target.sendTl("teleportAtoB", user.getDisplayName(), toPlayer.getDisplayName());
@@ -54,7 +54,7 @@ public class Commandtpo extends EssentialsCommand {
     protected List<String> getTabCompleteOptions(final Server server, final User user, final String commandLabel, final String[] args) {
         // Don't handle coords
         if (args.length == 1 || (args.length == 2 && user.isAuthorized("essentials.tp.others"))) {
-            return getPlayers(server, user);
+            return getPlayers(user);
         } else {
             return Collections.emptyList();
         }
