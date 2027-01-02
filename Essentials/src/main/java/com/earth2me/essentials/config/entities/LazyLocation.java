@@ -75,6 +75,14 @@ public class LazyLocation {
 
         if (world == null && this.worldName != null && !this.worldName.isEmpty()) {
             world = Bukkit.getWorld(this.worldName);
+            if (world == null) {
+                for (final World candidate : Bukkit.getWorlds()) {
+                    if (candidate.getName().equalsIgnoreCase(this.worldName)) {
+                        world = candidate;
+                        break;
+                    }
+                }
+            }
         }
 
         if (world == null) {

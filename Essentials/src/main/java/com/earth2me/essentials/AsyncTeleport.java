@@ -11,6 +11,7 @@ import net.ess3.api.TranslatableException;
 import net.ess3.api.events.UserWarpEvent;
 import net.ess3.api.events.teleport.PreTeleportEvent;
 import net.ess3.api.events.teleport.TeleportWarmupEvent;
+import net.ess3.provider.ServerStateProvider;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
@@ -172,6 +173,12 @@ public class AsyncTeleport implements IAsyncTeleport {
     protected void nowAsync(final IUser teleporter, final IUser teleportee, final ITarget target, final TeleportCause cause, final CompletableFuture<Boolean> future) {
         cancel(false);
 
+        final ServerStateProvider stateProvider = ess.provider(ServerStateProvider.class);
+        if (stateProvider != null && stateProvider.isStopping()) {
+            future.complete(false);
+            return;
+        }
+
         final PreTeleportEvent event = new PreTeleportEvent(teleporter != null ? teleporter : teleportee, teleportee, cause, target);
         Bukkit.getServer().getPluginManager().callEvent(event);
         if (event.isCancelled()) {
@@ -193,9 +200,8 @@ public class AsyncTeleport implements IAsyncTeleport {
             }
         }
 
-        if (teleportee.isAuthorized("essentials.back.onteleport")) {
-            teleportee.setLastLocation();
-        }
+        final Location currentLoc = teleportee.getBase() != null ? teleportee.getBase().getLocation() : null;
+        final Location previousLoc = currentLoc != null ? currentLoc.clone() : null;
 
         final Location targetLoc = target.getLocation();
         if (targetLoc == null || targetLoc.getWorld() == null) {
@@ -207,6 +213,10 @@ public class AsyncTeleport implements IAsyncTeleport {
             targetLoc.setZ(LocationUtil.getZInsideWorldBorder(targetLoc.getWorld(), targetLoc.getBlockZ()));
         }
         PaperLib.getChunkAtAsync(targetLoc.getWorld(), targetLoc.getBlockX() >> 4, targetLoc.getBlockZ() >> 4, true, true).thenAccept(chunk -> {
+            if (stateProvider != null && stateProvider.isStopping()) {
+                future.complete(false);
+                return;
+            }
             Location loc = targetLoc;
             final CompletableFuture<Boolean> result;
             if (LocationUtil.isBlockUnsafeForUser(ess, teleportee, chunk.getWorld(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ())) {
@@ -244,6 +254,15 @@ public class AsyncTeleport implements IAsyncTeleport {
                 if (th != null) {
                     future.completeExceptionally(th);
                 } else {
+                    if (Boolean.TRUE.equals(success)
+                            && previousLoc != null
+                            && teleportee.isAuthorized("essentials.back.onteleport")
+                            && (!ess.getSettings().registerBackInListener()
+                                || (cause != TeleportCause.COMMAND && cause != TeleportCause.PLUGIN))) {
+                        if (teleportee instanceof UserData) {
+                            ((UserData) teleportee).setLastLocation(previousLoc);
+                        }
+                    }
                     future.complete(success);
                 }
             });

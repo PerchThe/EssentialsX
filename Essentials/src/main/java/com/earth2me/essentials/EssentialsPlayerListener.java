@@ -26,6 +26,7 @@ import net.ess3.provider.CommandSendListenerProvider;
 import net.ess3.provider.FormattedCommandAliasProvider;
 import net.ess3.provider.InventoryViewProvider;
 import net.ess3.provider.KnownCommandsProvider;
+import net.ess3.provider.ServerStateProvider;
 import net.ess3.provider.TickCountProvider;
 import net.ess3.provider.providers.BukkitCommandSendListenerProvider;
 import net.ess3.provider.providers.PaperCommandSendListenerProvider;
@@ -831,9 +832,6 @@ public class EssentialsPlayerListener implements Listener {
             return;
         }
         final User user = ess.getUser(player);
-        if (ess.getSettings().registerBackInListener() && user.isAuthorized("essentials.back.onteleport")) {
-            user.setLastLocation();
-        }
         if (ess.getSettings().isTeleportInvulnerability()) {
             user.enableInvulnerabilityAfterTeleport();
         }
@@ -846,6 +844,32 @@ public class EssentialsPlayerListener implements Listener {
                     user.setFlightTick(tick);
                 }
             }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlayerTeleportBack(final PlayerTeleportEvent event) {
+        final Player player = event.getPlayer();
+        final TeleportCause cause = event.getCause();
+        if (player.hasMetadata("NPC") || !(cause == TeleportCause.PLUGIN || cause == TeleportCause.COMMAND)) {
+            return;
+        }
+        final ServerStateProvider stateProvider = ess.provider(ServerStateProvider.class);
+        if (stateProvider != null && stateProvider.isStopping()) {
+            return;
+        }
+        final Location from = event.getFrom();
+        final Location to = event.getTo();
+        if (from == null || from.getWorld() == null) {
+            return;
+        }
+        // Ignore tiny same-world plugin nudges (e.g. login snaps, sit/dismount adjustments) so they never wipe /back
+        if (cause == TeleportCause.PLUGIN && to != null && from.getWorld().equals(to.getWorld()) && from.distanceSquared(to) < 4.0) {
+            return;
+        }
+        final User user = ess.getUser(player);
+        if (ess.getSettings().registerBackInListener() && user.isAuthorized("essentials.back.onteleport")) {
+            user.setLastLocation(from);
         }
     }
 
